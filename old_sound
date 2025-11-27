@@ -1,0 +1,45 @@
+// sound.go
+package main
+
+import (
+	"os/exec"
+	"time"
+)
+
+// SoundConfig defines which sound to play and how many times.
+type SoundConfig struct {
+	Path   string
+	Repeat int
+}
+
+// DefaultSoundLibrary maps simple names to actual system sound paths (macOS).
+// You can add more or change paths here.
+var DefaultSoundLibrary = map[string]SoundConfig{
+	"glass": {
+		Path:   "/System/Library/Sounds/Glass.aiff",
+		Repeat: 3,
+	},
+	"hero": {
+		Path:   "/System/Library/Sounds/Hero.aiff",
+		Repeat: 3,
+	},
+	"bottle": {
+		Path:   "/System/Library/Sounds/Bottle.aiff",
+		Repeat: 3,
+	},
+	"pop": {
+		Path:   "/System/Library/Sounds/Pop.aiff",
+		Repeat: 3,
+	},
+}
+
+// playSound plays the given sound config in a separate goroutine.
+func playSound(cfg SoundConfig) {
+	go func() {
+		for i := 0; i < cfg.Repeat; i++ {
+			_ = exec.Command("afplay", cfg.Path).Run()
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
+}
+

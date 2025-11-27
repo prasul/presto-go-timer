@@ -1,0 +1,57 @@
+// theme.go
+package main
+
+// Simple ANSI colors
+const (
+	colorReset   = "\033[0m"
+	colorRed     = "\033[31m"
+	colorGreen   = "\033[32m"
+	colorYellow  = "\033[33m"
+	colorBlue    = "\033[34m"
+	colorMagenta = "\033[35m"
+	colorCyan    = "\033[36m"
+)
+
+// Theme holds all color choices for the UI.
+type Theme struct {
+	TitleColor     string
+	BarColor       string
+	StatusRunning  string
+	StatusPaused   string
+	TimeUpColor    string
+	LabelColor     string
+	BorderColor    string
+	AnimationColor string
+	TimeColor      string
+}
+
+// CosmoTheme – default futuristic theme
+var CosmoTheme = Theme{
+	TitleColor:     colorCyan,
+	BarColor:       colorGreen,
+	StatusRunning:  colorGreen,
+	StatusPaused:   colorYellow,
+	TimeUpColor:    colorRed,
+	LabelColor:     colorCyan,
+	BorderColor:    colorMagenta,
+	AnimationColor: colorYellow,
+	TimeColor:      colorBlue,
+}
+
+// RetroTheme – old-school terminal vibe
+var RetroTheme = Theme{
+	TitleColor:     colorGreen,
+	BarColor:       colorYellow,
+	StatusRunning:  colorGreen,
+	StatusPaused:   colorMagenta,
+	TimeUpColor:    colorRed,
+	LabelColor:     colorYellow,
+	BorderColor:    colorGreen,
+	AnimationColor: colorCyan,
+	TimeColor:      colorYellow,
+}
+
+// CurrentTheme is the active theme used by the app.
+// main.go will set this to CosmoTheme or RetroTheme before starting the TUI.
+var CurrentTheme = CosmoTheme
+

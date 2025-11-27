@@ -1,0 +1,325 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// Messages
+type tickMsg time.Time
+
+// Spinner frames for a tiny ASCII animation
+var spinnerFrames = []string{"◐", "◓", "◑", "◒"}
+
+// Model holds the state of our timer
+type model struct {
+	remaining   int       // seconds left
+	total       int       // total duration in seconds (for progress)
+	running     bool      // is the timer running?
+	frame       int       // current spinner frame
+	now         time.Time // last tick time, to display current time
+	doneMessage string    // message when timer is up
+	sound       SoundConfig
+}
+
+// Initial model state, takes a duration in seconds, message and sound config
+func initialModel(duration int, msg string, sound SoundConfig) model {
+	if duration <= 0 {
+		duration = 10 // safety fallback
+	}
+	if msg == "" {
+		msg = "Time's up!"
+	}
+	return model{
+		remaining:   duration,
+		total:       duration,
+		running:     true,
+		frame:       0,
+		now:         time.Now(),
+		doneMessage: msg,
+		sound:       sound,
+	}
+}
+
+// Init is called when the program starts
+func (m model) Init() tea.Cmd {
+	// Start ticking once per second
+	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
+		return tickMsg(t)
+	})
+}
+
+// Update handles messages (events) and changes the state
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+
+	case tickMsg:
+		t := time.Time(msg)
+		m.now = t
+
+		// If finished, we stop updating
+		if m.remaining <= 0 {
+			return m, nil
+		}
+
+		// Advance the spinner frame on every tick while timer is active
+		if len(spinnerFrames) > 0 {
+			m.frame = (m.frame + 1) % len(spinnerFrames)
+		}
+
+		// If paused, don't decrement, but keep ticking for animation/time
+		if !m.running {
+			return m, tea.Tick(time.Second, func(t time.Time) tea.Msg {
+				return tickMsg(t)
+			})
+		}
+
+		// Running and time left
+		if m.remaining > 0 {
+			m.remaining--
+		}
+
+		// If we reached 0, stop and play sound
+		if m.remaining <= 0 {
+			m.running = false
+			playSound(m.sound)
+			return m, nil
+		}
+
+		// Schedule the next tick
+		return m, tea.Tick(time.Second, func(t time.Time) tea.Msg {
+			return tickMsg(t)
+		})
+
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case " ":
+			// Space toggles pause/resume if not finished
+			if m.remaining > 0 {
+				m.running = !m.running
+			}
+			return m, nil
+		}
+	}
+
+	return m, nil
+}
+
+// View renders the UI
+func (m model) View() string {
+	if m.total <= 0 {
+		m.total = 1 // avoid division by zero
+	}
+
+	// Current time string
+	currentTime := m.now.Format("15:04:05")
+
+	// Box width (inner content width is approximate due to color codes, but fine)
+	borderLine := "--------------------------------------------------"
+
+	// Finished state
+	if m.remaining <= 0 {
+		var b strings.Builder
+		b.WriteString("\n")
+		b.WriteString(fmt.Sprintf("  %s+%s+%s\n", CurrentTheme.BorderColor, borderLine, colorReset))
+		msg := m.doneMessage
+		if msg == "" {
+			msg = "Time's up!"
+		}
+		lineMsg := fmt.Sprintf(" ✅ %s (CosmoTimer)", msg)
+		b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+			CurrentTheme.BorderColor, colorReset,
+			lineMsg, CurrentTheme.BorderColor, colorReset))
+		b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+			CurrentTheme.BorderColor, colorReset,
+			" Press q to quit", CurrentTheme.BorderColor, colorReset))
+		b.WriteString(fmt.Sprintf("  %s+%s+%s\n", CurrentTheme.BorderColor, borderLine, colorReset))
+		return b.String()
+	}
+
+	// Running or paused
+	elapsed := m.total - m.remaining
+	percent := float64(elapsed) / float64(m.total)
+
+	barWidth := 30
+	filled := int(percent * float64(barWidth))
+	if filled > barWidth {
+		filled = barWidth
+	}
+
+	bar := strings.Repeat("█", filled) + strings.Repeat(" ", barWidth-filled)
+
+	statusText := "Paused"
+	statusColor := CurrentTheme.StatusPaused
+	if m.running {
+		statusText = "Running"
+		statusColor = CurrentTheme.StatusRunning
+	}
+
+	// Spinner frame
+	spinChar := ""
+	if len(spinnerFrames) > 0 {
+		spinChar = spinnerFrames[m.frame]
+	}
+
+	var b strings.Builder
+	b.WriteString("\n")
+	// Top border
+	b.WriteString(fmt.Sprintf("  %s+%s+%s\n", CurrentTheme.BorderColor, borderLine, colorReset))
+
+	// Animation + title line (CosmoTimer)
+	titleLine := fmt.Sprintf("%s%s%s %sCosmoTimer%s",
+		CurrentTheme.AnimationColor, spinChar, colorReset,
+		CurrentTheme.TitleColor, colorReset,
+	)
+	b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+		CurrentTheme.BorderColor, colorReset,
+		titleLine,
+		CurrentTheme.BorderColor, colorReset))
+
+	// Progress bar line
+	barLine := fmt.Sprintf("%s[%s]%s %3.0f%%",
+		CurrentTheme.BarColor, bar, colorReset, percent*100,
+	)
+	b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+		CurrentTheme.BorderColor, colorReset,
+		barLine,
+		CurrentTheme.BorderColor, colorReset))
+
+	// Status line
+	statusLine := fmt.Sprintf("%sStatus:%s %s%s%s",
+		CurrentTheme.LabelColor, colorReset,
+		statusColor, statusText, colorReset,
+	)
+	b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+		CurrentTheme.BorderColor, colorReset,
+		statusLine,
+		CurrentTheme.BorderColor, colorReset))
+
+	// Time + remaining line
+	timeLine := fmt.Sprintf("%sTime:%s %s%s%s | %d/%d sec",
+		CurrentTheme.LabelColor, colorReset,
+		CurrentTheme.TimeColor, currentTime, colorReset,
+		m.total-m.remaining, m.total,
+	)
+	b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+		CurrentTheme.BorderColor, colorReset,
+		timeLine,
+		CurrentTheme.BorderColor, colorReset))
+
+	// Controls line
+	controlsLine := "space: pause/resume | q: quit"
+	b.WriteString(fmt.Sprintf("  %s|%s %-48s %s|%s\n",
+		CurrentTheme.BorderColor, colorReset,
+		controlsLine,
+		CurrentTheme.BorderColor, colorReset))
+
+	// Bottom border
+	b.WriteString(fmt.Sprintf("  %s+%s+%s\n", CurrentTheme.BorderColor, borderLine, colorReset))
+
+	return b.String()
+}
+
+// ---- CLI-style config prompts ----
+
+type TimerCLIConfig struct {
+	DurationSec int
+	DoneMessage string
+	SoundKey    string
+	ThemeKey    string
+}
+
+// askUserConfig interacts on stdin before the TUI starts.
+func askUserConfig() TimerCLIConfig {
+	reader := bufio.NewReader(os.Stdin)
+
+	// Duration
+	fmt.Print("Enter duration (seconds or mm:ss) [default 10]: ")
+	durStr, _ := reader.ReadString('\n')
+	durStr = strings.TrimSpace(durStr)
+
+	duration := 10
+	if durStr != "" {
+		if strings.Contains(durStr, ":") {
+			parts := strings.SplitN(durStr, ":", 2)
+			minStr := strings.TrimSpace(parts[0])
+			secStr := strings.TrimSpace(parts[1])
+			minutes, err1 := strconv.Atoi(minStr)
+			seconds, err2 := strconv.Atoi(secStr)
+			if err1 == nil && err2 == nil && minutes >= 0 && seconds >= 0 {
+				duration = minutes*60 + seconds
+			}
+		} else {
+			if d, err := strconv.Atoi(durStr); err == nil && d > 0 {
+				duration = d
+			}
+		}
+	}
+
+	// Custom message
+	fmt.Print("Enter message when timer is up [default \"Time's up!\"]: ")
+	msgStr, _ := reader.ReadString('\n')
+	msgStr = strings.TrimSpace(msgStr)
+	if msgStr == "" {
+		msgStr = "Time's up!"
+	}
+
+	// Sound choice
+	fmt.Print("Choose sound [glass | hero | bottle | pop] [default glass]: ")
+	sndStr, _ := reader.ReadString('\n')
+	sndStr = strings.TrimSpace(strings.ToLower(sndStr))
+	if sndStr == "" {
+		sndStr = "glass"
+	}
+
+	// Theme choice
+	fmt.Print("Choose theme [1: cosmo | 2: retro] [default 1]: ")
+	thStr, _ := reader.ReadString('\n')
+	thStr = strings.TrimSpace(thStr)
+	if thStr == "" {
+		thStr = "1"
+	}
+
+	return TimerCLIConfig{
+		DurationSec: duration,
+		DoneMessage: msgStr,
+		SoundKey:    sndStr,
+		ThemeKey:    thStr,
+	}
+}
+
+func main() {
+	// Ask user for duration, message, sound, theme
+	cfg := askUserConfig()
+
+	// Select theme
+	switch strings.ToLower(cfg.ThemeKey) {
+	case "2", "retro":
+		CurrentTheme = RetroTheme
+	default:
+		CurrentTheme = CosmoTheme
+	}
+
+	// Resolve sound config
+	soundCfg, ok := DefaultSoundLibrary[cfg.SoundKey]
+	if !ok {
+		soundCfg = DefaultSoundLibrary["glass"]
+	}
+
+	// Create and run TUI
+	p := tea.NewProgram(initialModel(cfg.DurationSec, cfg.DoneMessage, soundCfg))
+
+	if err := p.Start(); err != nil {
+		fmt.Println("Error running program:", err)
+		os.Exit(1)
+	}
+}
+
